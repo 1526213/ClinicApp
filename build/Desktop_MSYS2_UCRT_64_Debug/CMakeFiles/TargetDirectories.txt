@@ -1,0 +1,15 @@
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_core.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_server.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_client.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_tests.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/test.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/edit_cache.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/rebuild_cache.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_core_autogen_timestamp_deps.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_core_autogen.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_server_autogen_timestamp_deps.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_server_autogen.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_client_autogen_timestamp_deps.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_client_autogen.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_tests_autogen_timestamp_deps.dir
+C:/PatientScheduleSystem/build/Desktop_MSYS2_UCRT_64_Debug/CMakeFiles/clinic_tests_autogen.dir
