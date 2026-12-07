@@ -2,7 +2,6 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QHostAddress>
-#include <memory>
 
 TcpServerWorker::TcpServerWorker(DataRepository* repo, QObject* parent)
     : QObject(parent), m_repo(repo)
@@ -198,26 +197,32 @@ void TcpServerWorker::handleRequest(QTcpSocket* client, const QJsonObject& req) 
         sendJson(client, resp);
     }
 
-
     else if (type == "generate_slots") {
-        int doctorId = req["doctorId"].toInt();
-        QDate fromDate = QDate::fromString(req["fromDate"].toString(), Qt::ISODate);
-        QDate toDate = QDate::fromString(req["toDate"].toString(), Qt::ISODate);
-        QTime startTime = QTime::fromString(req["startTime"].toString(), "HH:mm");
-        QTime endTime = QTime::fromString(req["endTime"].toString(), "HH:mm");
-        int step = req["stepMinutes"].toInt(30);
+        auto* task = new SlotGenTask();
+        task->client = client;
+        task->doctorId = req["doctorId"].toInt();
+        task->fromDate = QDate::fromString(req["fromDate"].toString(), Qt::ISODate);
+        task->toDate = QDate::fromString(req["toDate"].toString(), Qt::ISODate);
+        task->startTime = QTime::fromString(req["startTime"].toString(), "HH:mm");
+        task->endTime = QTime::fromString(req["endTime"].toString(), "HH:mm");
+        task->step = req["stepMinutes"].toInt(30);
+        task->neededYears = (task->fromDate.isValid() && task->toDate.isValid() && task->fromDate.year() != task->toDate.year()) ? 2 : 1;
 
-        QPointer<QTcpSocket> clientPtr(client);
-        auto allHolidays = std::make_shared<QSet<QDate>>();
-        int neededYears = (fromDate.isValid() && toDate.isValid() && fromDate.year() != toDate.year()) ? 2 : 1;
-        auto responsesCount = std::make_shared<int>(0);
+        auto* api = new ApiClient(this);
 
-        auto finishGeneration = [this, clientPtr, allHolidays, doctorId, fromDate, toDate, startTime, endTime, step]() {
-            int count = m_repo->generateSlots(doctorId, fromDate, toDate, startTime, endTime, step, *allHolidays);
+        auto checkAndFinish = [this, api, task]() {
+            if (task->responsesCount < task->neededYears) {
+                return;
+            }
+
+            int count = m_repo->generateSlots(task->doctorId, task->fromDate, task->toDate,
+                                              task->startTime, task->endTime, task->step, task->holidays);
+
             emit logMessage(QString("Результат generateSlots: создано %1 слотов (с %2 по %3)")
                                 .arg(count)
-                                .arg(fromDate.toString("dd.MM.yyyy"))
-                                .arg(toDate.toString("dd.MM.yyyy")));
+                                .arg(task->fromDate.toString("dd.MM.yyyy"))
+                                .arg(task->toDate.toString("dd.MM.yyyy")));
+
             QJsonObject asyncResp;
             if (count > 0) {
                 asyncResp["type"] = "generateSlots";
@@ -227,39 +232,46 @@ void TcpServerWorker::handleRequest(QTcpSocket* client, const QJsonObject& req) 
                 asyncResp["status"] = "error";
                 asyncResp["message"] = "Слоты не созданы (выбранные дни — выходные/праздники или слоты уже открыты)";
             }
-            sendJson(clientPtr, asyncResp);
+
+            sendJson(task->client, asyncResp);
+
+            delete task;
+            api->deleteLater();
         };
 
-        auto connOk = std::make_shared<QMetaObject::Connection>();
-        auto connErr = std::make_shared<QMetaObject::Connection>();
+        connect(api, &ApiClient::holidaysReceived, this, [this, task, checkAndFinish](const QJsonArray& arr) {
+            task->holidays.unite(parseHolidays(arr));
+            task->responsesCount++;
+            checkAndFinish();
+        });
 
-        *connOk = connect(&m_apiClient, &ApiClient::holidaysReceived, this,
-                          [this, connOk, connErr, allHolidays, responsesCount, neededYears, finishGeneration](const QJsonArray& arr) {
-                              allHolidays->unite(parseHolidays(arr));
-                              (*responsesCount)++;
+        connect(api, &ApiClient::errorOccurred, this, [this, task, checkAndFinish](const QString& err) {
+            emit logMessage("Ошибка загрузки части праздников: " + err);
+            task->responsesCount++;
+            checkAndFinish();
+        });
 
-                              if (*responsesCount >= neededYears) {
-                                  QObject::disconnect(*connOk);
-                                  QObject::disconnect(*connErr);
-                                  emit logMessage(QString("Загружено праздников за период: %1 дн.").arg(allHolidays->size()));
-                                  finishGeneration();
-                              }
-                          });
+        api->fetchHolidays(task->fromDate.isValid() ? task->fromDate : QDate::currentDate());
+        if (task->neededYears == 2) {
+            api->fetchHolidays(task->toDate);
+        }
+    }
 
-        *connErr = connect(&m_apiClient, &ApiClient::errorOccurred, this,
-                           [this, connOk, connErr, responsesCount, neededYears, finishGeneration](const QString& err) {
-                               emit logMessage("Ошибка загрузки части праздников: " + err);
-                               (*responsesCount)++;
 
-                               if (*responsesCount >= neededYears) {
-                                   QObject::disconnect(*connOk);
-                                   QObject::disconnect(*connErr);
-                                   finishGeneration();
-                               }
-                           });
-        m_apiClient.fetchHolidays(fromDate.isValid() ? fromDate : QDate::currentDate());
-        if (neededYears == 2) {
-            m_apiClient.fetchHolidays(toDate);
+
+    else if(type == "add_doctor") {
+        QString fullName = req["fullName"].toString().trimmed();
+        QString specialty = req["specialty"].toString().trimmed();
+        QString cabinet = req["cabinet"].toString().trimmed();
+        if(fullName.isEmpty() || specialty.isEmpty() || cabinet.isEmpty()) {
+            resp["status"] = "error";
+            resp["message"] = "Заполните ФИО, специальность и номер кабинета";
+        } else {
+            Doctor d = m_repo->addDoctor(fullName, specialty, cabinet);
+            resp["type"] = "doctor_added";
+            resp["status"] = "ok";
+            resp["doctor"] = d.toJson();
+            resp["message"] = "Доктор зарегистрирован";
         }
     }
 

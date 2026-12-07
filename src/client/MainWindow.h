@@ -33,6 +33,7 @@ private slots:
     void onFilterSlotsByDate();
     void onBookClicked();
     void onCancelClicked();
+    void onAddDoctorClicked();
     void onAddPatientClicked();
 
 
@@ -49,6 +50,7 @@ private:
     QComboBox* m_patientCombo = nullptr;
     QPushButton* m_refreshBtn = nullptr;
     QPushButton* m_addPatientBtn = nullptr;
+    QPushButton* m_addDoctorBtn = nullptr;
 
 
     QCheckBox* m_filterDateCheck = nullptr;

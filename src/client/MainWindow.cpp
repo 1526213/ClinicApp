@@ -27,10 +27,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     m_addPatientBtn->setFixedWidth(32);
     m_addPatientBtn->setToolTip("Зарегистрировать нового пациента");
 
+    m_addDoctorBtn = new QPushButton("+", topGroup);
+    m_addDoctorBtn->setFixedWidth(32);
+    m_addDoctorBtn->setToolTip("Зарегистрировать нового врача");
+
 
 
     topLay->addWidget(new QLabel("Врач", topGroup));
     topLay->addWidget(m_doctorCombo, 2);
+    topLay->addWidget(m_addDoctorBtn);
     topLay->addWidget(new QLabel("Пациент:", topGroup));
     topLay->addWidget(m_patientCombo, 2);
     topLay->addWidget(m_addPatientBtn);
@@ -150,6 +155,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     connect(m_patientCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onRefreshAppointments);
     connect(m_bookBtn, &QPushButton::clicked, this, &MainWindow::onBookClicked);
     connect(m_cancelBtn, &QPushButton::clicked, this, &MainWindow::onCancelClicked);
+    connect(m_addDoctorBtn, &QPushButton::clicked, this, &MainWindow::onAddDoctorClicked);
+
     connect(m_addPatientBtn, &QPushButton::clicked, this, &MainWindow::onAddPatientClicked);
 
     connect(m_filterDateCheck, &QCheckBox::toggled, this, [this](bool checked) {
@@ -416,6 +423,65 @@ void MainWindow::onShowAllAppointmentsClicked() {
     m_net->sendRequest(req);
 }
 
+void MainWindow::onAddDoctorClicked() {
+    QDialog dlg(this);
+    dlg.setWindowTitle("Регистрация нового врача");
+    dlg.setMinimumWidth(380);
+
+    QFormLayout* form = new QFormLayout(&dlg);
+
+    QLineEdit* nameEdit = new QLineEdit(&dlg);
+    nameEdit->setPlaceholderText("Иванов Иван Иванович");
+
+    QLineEdit* specialtyEdit = new QLineEdit(&dlg);
+    specialtyEdit->setPlaceholderText("Хирург");
+
+    QLineEdit* cabinetEdit = new QLineEdit(&dlg);
+    cabinetEdit->setPlaceholderText("312");
+
+    form->addRow("ФИО",nameEdit);
+    form->addRow("Специальность",specialtyEdit);
+    form->addRow("Кабинет",cabinetEdit);
+
+    QDialogButtonBox* btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    btns->button(QDialogButtonBox::Ok)->setText("Сохранить");
+    btns->button(QDialogButtonBox::Cancel)->setText("Отмена");
+    form->addRow(btns);
+
+    connect(btns, &QDialogButtonBox::accepted, &dlg, [&]() {
+        if (nameEdit->text().trimmed().isEmpty()) {
+            QMessageBox::warning(&dlg, "Ошибка", "Введите ФИО врача");
+            nameEdit->setFocus();
+            return;
+        }
+        if (specialtyEdit->text().trimmed().isEmpty()) {
+            QMessageBox::warning(&dlg, "Ошибка", "Введите специальность врача");
+            specialtyEdit->setFocus();
+            return;
+        }
+        if (cabinetEdit->text().trimmed().isEmpty()) {
+            QMessageBox::warning(&dlg, "Ошибка", "Введите номер кабинета врача");
+            cabinetEdit->setFocus();
+            return;
+        }
+        dlg.accept();
+    });
+
+    connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+
+    if(dlg.exec() == QDialog::Accepted) {
+        QJsonObject req;
+        req["type"] = "add_doctor";
+        req["fullName"] = nameEdit->text().trimmed();
+        req["specialty"] = specialtyEdit->text().trimmed();
+        req["cabinet"] = cabinetEdit->text().trimmed();
+        m_net->sendRequest(req);
+    }
+
+}
+
+
+
 void MainWindow::onAddPatientClicked() {
     QDialog dlg(this);
     dlg.setWindowTitle("Регистрация нового пациента");
@@ -459,6 +525,18 @@ void MainWindow::onAddPatientClicked() {
             policyEdit->setFocus();
             return;
         }
+        if (birthEdit->text().trimmed().isEmpty()) {
+            QMessageBox::warning(&dlg, "Ошибка", "Введите дату рождения");
+            birthEdit->setFocus();
+            return;
+        }
+        if (phoneEdit->text().trimmed().isEmpty()) {
+            QMessageBox::warning(&dlg, "Ошибка", "Введите номер телефона");
+            phoneEdit->setFocus();
+            return;
+        }
+
+
         dlg.accept();
     });
 

@@ -191,6 +191,21 @@ void DataRepository::addDoctor(const Doctor& d) {
     m_db.commit();
 }
 
+Doctor DataRepository::addDoctor(const QString& fullName, const QString& specialty, const QString& cabinet) {
+
+    QSqlQuery q(m_db);
+    q.prepare("INSERT INTO doctors (full_name, specialty, cabinet) "
+              "VALUES (:name, :spec, :cab)");
+    q.bindValue(":name", fullName);
+    q.bindValue(":spec", specialty);
+    q.bindValue(":cab", cabinet);
+    q.exec();
+
+    int newId = q.lastInsertId().toInt();
+    return Doctor(newId, fullName, specialty, cabinet);
+}
+
+
 QVector<Doctor> DataRepository::doctors() const {
     QVector<Doctor> list;
     QSqlQuery q("SELECT id, full_name, specialty, cabinet FROM doctors", m_db);

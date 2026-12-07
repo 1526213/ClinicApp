@@ -29,6 +29,7 @@ public:
     void addPatient(const Patient& p);
     Patient addPatient(const QString& fullName, const QDate& birth, const QString& policy, const QString& phone);
     void addDoctor(const Doctor& d);
+    Doctor addDoctor(const QString& fullName, const QString& specialty, const QString& cabinet);
     bool addAppointment(int doctorId, int patientId, const TimeSlot& slot);
     bool cancelAppointment(int appointmentId);
 
