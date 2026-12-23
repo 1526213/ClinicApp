@@ -3,6 +3,7 @@
 #include <QTableWidget>
 #include <QComboBox>
 #include <QListWidget>
+#include <QStringList>
 #include <QPushButton>
 #include <QGroupBox>
 #include <QLabel>
@@ -35,10 +36,14 @@ private slots:
     void onCancelClicked();
     void onAddDoctorClicked();
     void onAddPatientClicked();
-
-
-    void onGenerateSlotsClicked();
     void onShowAllAppointmentsClicked();
+
+    void onSpecialtiesReceived(const QJsonObject& resp);
+    void onCabinetsReceived(const QJsonObject& resp);
+
+    void onCompleteClicked();
+
+
 
 private:
     void updateStatus(const QString& msg);
@@ -51,6 +56,7 @@ private:
     QPushButton* m_refreshBtn = nullptr;
     QPushButton* m_addPatientBtn = nullptr;
     QPushButton* m_addDoctorBtn = nullptr;
+    QPushButton* m_showAllAppointmentsBtn = nullptr;
 
 
     QCheckBox* m_filterDateCheck = nullptr;
@@ -63,8 +69,7 @@ private:
     QPushButton* m_cancelBtn = nullptr;
 
 
-    QGroupBox* m_scheduleGroup = nullptr;
-    QComboBox* m_scheduleDoctorCombo = nullptr;
+
     QDateEdit* m_fromDateEdit = nullptr;
     QDateEdit* m_toDateEdit = nullptr;
     QTimeEdit* m_startTimeEdit = nullptr;
@@ -81,6 +86,12 @@ private:
     QVector<int> m_filteredSlotIndex;
 
     int m_pendingSelectPatientId = -1;
+
+    void requestCatalogs();
+    QStringList m_specialties;
+    QStringList m_cabinets;
+
+    QPushButton* m_completeBtn = nullptr;
 };
 
 

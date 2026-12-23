@@ -4,12 +4,16 @@
 #include <QGroupBox>
 #include <QFormLayout>
 #include <QLineEdit>
+#include <QRegularExpressionValidator>
+#include <QRegularExpression>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QMessageBox>
 #include <QJsonArray>
 #include <QHeaderView>
 #include <QDateTime>
+#include <QBrush>
+#include <QColor>
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 {
@@ -82,57 +86,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     header->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     header->setSectionResizeMode(4, QHeaderView::ResizeToContents);
 
-
-
+    QHBoxLayout* appBtnLay = new QHBoxLayout;
+    m_completeBtn = new QPushButton("Завершить приём", appGroup);
     m_cancelBtn = new QPushButton("Отменить запись", appGroup);
+    appBtnLay->addWidget(m_completeBtn);
+    appBtnLay->addWidget(m_cancelBtn);
+
     appLay->addWidget(m_appointmentsTable);
-    appLay->addWidget(m_cancelBtn);
+    appLay->addLayout(appBtnLay);
 
+    m_showAllAppointmentsBtn = new QPushButton(tr("Все записи клиники"), topGroup);
+    m_showAllAppointmentsBtn->setToolTip(tr("Показать записи по всем врачам и пациентам"));
+    topLay->addWidget(m_showAllAppointmentsBtn);
 
-
-
-    m_scheduleGroup = new QGroupBox("Панель — Открытие расписания", central);
-    QVBoxLayout* scheduleMainLay = new QVBoxLayout(m_scheduleGroup);
-    QHBoxLayout* scheduleControlsLay = new QHBoxLayout;
-
-    m_scheduleDoctorCombo = new QComboBox(m_scheduleGroup);
-    m_fromDateEdit = new QDateEdit(QDate::currentDate(), m_scheduleGroup);
-    m_fromDateEdit->setCalendarPopup(true);
-    m_fromDateEdit->setDisplayFormat("dd.MM.yyyy");
-
-    m_toDateEdit = new QDateEdit(QDate::currentDate().addDays(7), m_scheduleGroup);
-    m_toDateEdit->setCalendarPopup(true);
-    m_toDateEdit->setDisplayFormat("dd.MM.yyyy");
-
-    m_startTimeEdit = new QTimeEdit(QTime(9, 0), m_scheduleGroup);
-    m_startTimeEdit->setDisplayFormat("HH:mm");
-    m_endTimeEdit = new QTimeEdit(QTime(15, 0), m_scheduleGroup);
-    m_endTimeEdit->setDisplayFormat("HH:mm");
-
-    m_stepSpin = new QSpinBox(m_scheduleGroup);
-    m_stepSpin->setRange(10, 120);
-    m_stepSpin->setSingleStep(5);
-    m_stepSpin->setValue(30);
-    m_stepSpin->setSuffix(" мин");
-
-    m_generateBtn = new QPushButton("Открыть запись", m_scheduleGroup);
-    m_allAppsBtn = new QPushButton("Все записи клиники", m_scheduleGroup);
-
-    scheduleControlsLay->addWidget(new QLabel("Врач:", m_scheduleGroup));
-    scheduleControlsLay->addWidget(m_scheduleDoctorCombo, 1);
-    scheduleControlsLay->addWidget(new QLabel("С:", m_scheduleGroup));
-    scheduleControlsLay->addWidget(m_fromDateEdit);
-    scheduleControlsLay->addWidget(new QLabel("По:", m_scheduleGroup));
-    scheduleControlsLay->addWidget(m_toDateEdit);
-    scheduleControlsLay->addWidget(new QLabel("Часы:", m_scheduleGroup));
-    scheduleControlsLay->addWidget(m_startTimeEdit);
-    scheduleControlsLay->addWidget(new QLabel("-", m_scheduleGroup));
-    scheduleControlsLay->addWidget(m_endTimeEdit);
-    scheduleControlsLay->addWidget(m_stepSpin);
-    scheduleControlsLay->addWidget(m_generateBtn);
-    scheduleControlsLay->addWidget(m_allAppsBtn);
-
-    scheduleMainLay->addLayout(scheduleControlsLay);
+    connect(m_showAllAppointmentsBtn, &QPushButton::clicked,
+            this, &MainWindow::onShowAllAppointmentsClicked);
 
 
     m_statusLabel = new QLabel("Готово", central);
@@ -143,7 +111,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     row->addWidget(appGroup, 3);
     mainlay->addWidget(topGroup);
     mainlay->addLayout(row);
-    mainlay->addWidget(m_scheduleGroup);
+
     mainlay->addWidget(m_statusLabel);
 
     setCentralWidget(central);
@@ -165,9 +133,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     });
     connect(m_slotDateEdit, &QDateEdit::dateChanged, this, &MainWindow::onFilterSlotsByDate);
 
+    connect(m_completeBtn, &QPushButton::clicked, this, &MainWindow::onCompleteClicked);
 
-    connect(m_generateBtn, &QPushButton::clicked, this, &MainWindow::onGenerateSlotsClicked);
-    connect(m_allAppsBtn, &QPushButton::clicked, this, &MainWindow::onShowAllAppointmentsClicked);
+
 
     m_net = new NetworkClient(this);
     connect(m_net, &NetworkClient::connected, this, [this]() {
@@ -175,26 +143,28 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         onRefreshDoctors();
         onRefreshPatients();
         onRefreshAppointments();
+        requestCatalogs();
     });
 
-    connect(m_net, &NetworkClient::responseReceived, this, [this](const QJsonObject& r){
+    connect(m_net, &NetworkClient::responseReceived, this, [this](const QJsonObject& r) {
         const QString t = r["type"].toString();
-        if(t == "doctors") {
+        const QString status = r["status"].toString();
+
+        if (t == "doctors") {
             onDoctorReceived(r);
         }
-        else if(t == "slots") {
+        else if (t == "slots") {
             onSlotsReceived(r);
         }
-        else if(t == "appointments" || t == "all_appointments") {
+        else if (t == "appointments" || t == "all_appointments") {
             onAppointmentsReceived(r);
         }
-        else if(t == "patients") {
+        else if (t == "patients") {
             onPatientsReceived(r);
         }
-
         else if (t == "patient_added") {
-            if (r["status"].toString() == "ok") {
-                QJsonObject pat = r["patient"].toObject();
+            if (status == "ok") {
+                const QJsonObject pat = r["patient"].toObject();
                 m_pendingSelectPatientId = pat["id"].toInt();
                 updateStatus("Пациент добавлен: " + pat["fullName"].toString());
                 onRefreshPatients();
@@ -202,13 +172,33 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
                 updateStatus("Ошибка: " + r["message"].toString());
             }
         }
+        else if (t == "doctor_added") {
+            if (status == "ok") {
+                const QJsonObject doc = r["doctor"].toObject();
+                updateStatus("Врач добавлен: " + doc["fullName"].toString());
+                onRefreshDoctors();
+            } else {
+                updateStatus("Ошибка: " + r["message"].toString());
+            }
+        }
+
+        else if (t == "specialties") {
+            onSpecialtiesReceived(r);
+        }
+        else if (t == "cabinets") {
+            onCabinetsReceived(r);
+        }
 
         else {
+            if (status == "error") {
+                updateStatus("Ошибка: " + r["message"].toString());
+                return;
+            }
             onResponse(r);
         }
     });
 
-    connect(m_net, &NetworkClient::errorOccurred, this, [this](const QString& e){
+    connect(m_net, &NetworkClient::errorOccurred, this, [this](const QString& e) {
         updateStatus("Ошибка сети: " + e);
     });
 
@@ -230,19 +220,32 @@ void MainWindow::onRefreshDoctors(){
 }
 
 void MainWindow::onDoctorReceived(const QJsonObject& resp) {
-    if(resp["status"].toString() != "ok") return;
-    m_doctors = resp["doctors"].toArray();
-    m_doctorCombo->clear();
-    m_scheduleDoctorCombo->clear();
-    for (const auto& v : m_doctors) {
-        auto o = v.toObject();
-        int id = o["id"].toInt();
-        m_doctorCombo->addItem(QString("%1 - %2 (%3)").arg(
-                                   o["fullName"].toString(), o["specialty"].toString(), o["cabinet"].toString()), id);
-        m_scheduleDoctorCombo->addItem(o["fullName"].toString(), id);
+    if (resp["status"].toString() != "ok") {
+        updateStatus("Ошибка загрузки врачей: " + resp["message"].toString());
+        return;
     }
+
+    m_doctors = resp["doctors"].toArray();
+
+    const QSignalBlocker b1(m_doctorCombo);
+    m_doctorCombo->clear();
+
+    for (const auto& v : m_doctors) {
+        const QJsonObject o = v.toObject();
+        const int id = o["id"].toInt();
+        m_doctorCombo->addItem(QString("%1 - %2 (%3)")
+                                   .arg(o["fullName"].toString(), o["specialty"].toString(), o["cabinet"].toString()),
+                               id);
+    }
+
     updateStatus(QString("Загружено врачей: %1").arg(m_doctors.size()));
 
+    if (!m_doctors.isEmpty()) {
+        onDoctorChanged(m_doctorCombo->currentIndex());
+    } else {
+        m_currentSlots = QJsonArray();
+        onFilterSlotsByDate();
+    }
 }
 
 void MainWindow::onDoctorChanged(int idx) {
@@ -263,22 +266,30 @@ void MainWindow::onFilterSlotsByDate() {
     m_slotsList->clear();
     m_filteredSlotIndex.clear();
 
-    bool filterEnabled = m_filterDateCheck->isChecked();
-    QDate targetDate = m_slotDateEdit->date();
+    const bool filterEnabled = m_filterDateCheck->isChecked();
+    const QDate targetDate = m_slotDateEdit->date();
+    const QDateTime now = QDateTime::currentDateTime();
+
+    const QBrush availableBg(QColor(46, 160, 67, 55));   // Мягкий светло-зеленый фон
+    const QBrush availableFg(QColor(180, 245, 195));     // Светло-зеленый текст
 
     for (int i = 0; i < m_currentSlots.size(); ++i) {
-        QJsonObject o = m_currentSlots[i].toObject();
+        const QJsonObject o = m_currentSlots[i].toObject();
         QDateTime dt = QDateTime::fromString(o["start"].toString(), Qt::ISODate);
+        if (!dt.isValid()) continue;
 
-        if (filterEnabled && dt.date() != targetDate) {
-            continue;
-        }
+        dt = dt.toLocalTime();
+        if (dt < now) continue;
+        if (filterEnabled && dt.date() != targetDate) continue;
 
-        m_slotsList->addItem(dt.toString("dd.MM.yyyy HH:mm"));
+        auto* item = new QListWidgetItem(dt.toString("dd.MM.yyyy HH:mm"));
+        item->setBackground(availableBg);
+        item->setForeground(availableFg);
+        m_slotsList->addItem(item);
+
         m_filteredSlotIndex.push_back(i);
     }
     updateStatus(QString("Доступно слотов: %1").arg(m_filteredSlotIndex.size()));
-
 }
 
 
@@ -321,7 +332,13 @@ void MainWindow::onResponse(const QJsonObject& resp) {
 
     onDoctorChanged(m_doctorCombo->currentIndex());
 
-    onRefreshAppointments();
+    if (m_patientCombo->currentIndex() < 0) {
+        QJsonObject req;
+        req["type"] = "get_all_appointments";
+        m_net->sendRequest(req);
+    } else {
+        onRefreshAppointments();
+    }
 }
 
 void MainWindow::onRefreshAppointments() {
@@ -337,32 +354,40 @@ void MainWindow::onRefreshAppointments() {
 }
 
 void MainWindow::onAppointmentsReceived(const QJsonObject& resp) {
-    if(resp["status"].toString() != "ok") return;
+    if (resp["status"].toString() != "ok") return;
 
-    QJsonArray apps = resp["appointments"].toArray();
+    const QJsonArray apps = resp["appointments"].toArray();
     m_appointmentsTable->setRowCount(0);
 
-    for(int i=0; i < apps.size(); ++i) {
-        QJsonObject a = apps[i].toObject();
-        m_appointmentsTable->insertRow(i);
-        m_appointmentsTable->setItem(i,0, new QTableWidgetItem(QString::number(a["id"].toInt())));
+    const QBrush activeBg(QColor(56, 139, 253, 55));      // Голубой: активная запись
+    const QBrush activeFg(QColor(185, 220, 255));
 
-        int docId = a["doctorId"].toInt();
+    const QBrush completedBg(QColor(139, 148, 158, 55));  // серый: приём выполнен
+    const QBrush completedFg(QColor(210, 215, 220));
+
+    const QBrush cancelledBg(QColor(248, 81, 73, 55));    // Красный: запись отменена
+    const QBrush cancelledFg(QColor(255, 185, 185));
+
+    for (int i = 0; i < apps.size(); ++i) {
+        const QJsonObject a = apps[i].toObject();
+        m_appointmentsTable->insertRow(i);
+        m_appointmentsTable->setItem(i, 0, new QTableWidgetItem(QString::number(a["id"].toInt())));
+
+        const int docId = a["doctorId"].toInt();
         QString docName = QString("Врач #%1").arg(docId);
-        for(const auto& dv : m_doctors) {
-            QJsonObject  dObj = dv.toObject();
-            if(dObj["id"].toInt() == docId) {
+        for (const auto& dv : m_doctors) {
+            const QJsonObject dObj = dv.toObject();
+            if (dObj["id"].toInt() == docId) {
                 docName = dObj["fullName"].toString();
                 break;
             }
         }
-
         m_appointmentsTable->setItem(i, 1, new QTableWidgetItem(docName));
 
-        int patId = a["patientId"].toInt();
+        const int patId = a["patientId"].toInt();
         QString patName = QString("Пациент #%1").arg(patId);
         for (const auto& pv : m_patients) {
-            QJsonObject pObj = pv.toObject();
+            const QJsonObject pObj = pv.toObject();
             if (pObj["id"].toInt() == patId) {
                 patName = pObj["fullName"].toString();
                 break;
@@ -370,26 +395,65 @@ void MainWindow::onAppointmentsReceived(const QJsonObject& resp) {
         }
         m_appointmentsTable->setItem(i, 2, new QTableWidgetItem(patName));
 
+        const QString startStr = a.contains("slot")
+                                     ? a["slot"].toObject()["start"].toString()
+                                     : a["start"].toString();
 
-        QString startStr;
-        if(a.contains("slot")) {
-            startStr = a["slot"].toObject()["start"].toString();
-        } else {
-            startStr = a["start"].toString();
+        const QDateTime dt = QDateTime::fromString(startStr, Qt::ISODate).toLocalTime();
+        m_appointmentsTable->setItem(i, 3, new QTableWidgetItem(dt.isValid() ? dt.toString("dd.MM.yyyy HH:mm") : startStr));
+
+        // 0 = Активна, 1 = Выполнена, 2 = Отменена
+        int statusCode = 0;
+        QString statusText = "Активна";
+
+        if (a.contains("status")) {
+            if (a["status"].isString()) {
+                statusText = a["status"].toString();
+                if (statusText.compare("Отменена", Qt::CaseInsensitive) == 0 ||
+                    statusText.compare("Cancelled", Qt::CaseInsensitive) == 0) {
+                    statusCode = 2;
+                    statusText = "Отменена";
+                } else if (statusText.compare("Выполнена", Qt::CaseInsensitive) == 0 ||
+                           statusText.compare("Done", Qt::CaseInsensitive) == 0 ||
+                           statusText.compare("Completed", Qt::CaseInsensitive) == 0) {
+                    statusCode = 1;
+                    statusText = "Выполнена";
+                } else {
+                    statusCode = 0;
+                    statusText = "Активна";
+                }
+            } else {
+                statusCode = a["status"].toInt();
+                if (statusCode == 2) {
+                    statusText = "Отменена";
+                } else if (statusCode == 1) {
+                    statusText = "Выполнена";
+                } else {
+                    statusText = "Активна";
+                }
+            }
+        }
+        m_appointmentsTable->setItem(i, 4, new QTableWidgetItem(statusText));
+
+        const QBrush* rowBg = &activeBg;
+        const QBrush* rowFg = &activeFg;
+        if (statusCode == 2) {
+            rowBg = &cancelledBg;
+            rowFg = &cancelledFg;
+        } else if (statusCode == 1) {
+            rowBg = &completedBg;
+            rowFg = &completedFg;
         }
 
-        QString formattedDate = QDateTime::fromString(startStr, Qt::ISODate).toString("dd.MM.yyyy HH:mm");
-        m_appointmentsTable->setItem(i, 3, new QTableWidgetItem(formattedDate));
-
-        QString status;
-        if(a.contains("status")) {
-            status = a["status"].toString();
-        } else {
-            status = "Активна";
+        for (int col = 0; col < m_appointmentsTable->columnCount(); ++col) {
+            if (QTableWidgetItem* cell = m_appointmentsTable->item(i, col)) {
+                cell->setBackground(*rowBg);
+                cell->setForeground(*rowFg);
+            }
         }
-        m_appointmentsTable->setItem(i, 4, new QTableWidgetItem(status));
     }
 }
+
 
 void MainWindow::onRefreshPatients() {
     QJsonObject req;
@@ -417,13 +481,12 @@ void MainWindow::onPatientsReceived(const QJsonObject& resp) {
 
 
 
-void MainWindow::onShowAllAppointmentsClicked() {
-    QJsonObject req;
-    req["type"] = "get_all_appointments";
-    m_net->sendRequest(req);
-}
 
 void MainWindow::onAddDoctorClicked() {
+    if (m_specialties.isEmpty() || m_cabinets.isEmpty()) {
+        requestCatalogs();
+    }
+
     QDialog dlg(this);
     dlg.setWindowTitle("Регистрация нового врача");
     dlg.setMinimumWidth(380);
@@ -433,51 +496,71 @@ void MainWindow::onAddDoctorClicked() {
     QLineEdit* nameEdit = new QLineEdit(&dlg);
     nameEdit->setPlaceholderText("Иванов Иван Иванович");
 
-    QLineEdit* specialtyEdit = new QLineEdit(&dlg);
-    specialtyEdit->setPlaceholderText("Хирург");
+    QComboBox* specialtyCombo = new QComboBox(&dlg);
+    specialtyCombo->setEditable(false);
+    specialtyCombo->addItems(m_specialties);
 
-    QLineEdit* cabinetEdit = new QLineEdit(&dlg);
-    cabinetEdit->setPlaceholderText("312");
+    QComboBox* cabinetCombo = new QComboBox(&dlg);
+    cabinetCombo->setEditable(false);
+    cabinetCombo->addItems(m_cabinets);
 
-    form->addRow("ФИО",nameEdit);
-    form->addRow("Специальность",specialtyEdit);
-    form->addRow("Кабинет",cabinetEdit);
+    form->addRow("ФИО", nameEdit);
+    form->addRow("Специальность", specialtyCombo);
+    form->addRow("Кабинет", cabinetCombo);
 
     QDialogButtonBox* btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     btns->button(QDialogButtonBox::Ok)->setText("Сохранить");
     btns->button(QDialogButtonBox::Cancel)->setText("Отмена");
     form->addRow(btns);
 
+    auto isValidFullName = [](const QString& s) {
+        const QStringList parts = s.split(' ', Qt::SkipEmptyParts);
+        if (parts.size() < 2 || parts.size() > 4) return false;
+        for (const QString& part : parts) {
+            int letters = 0;
+            for (QChar ch : part) {
+                if (ch.isLetter()) {
+                    ++letters;
+                } else if (ch != '-' && ch != '.') {
+                    return false;
+                }
+            }
+            if (letters < 2 && !(part.size() == 2 && part.endsWith('.') && letters == 1)) {
+                return false;
+            }
+        }
+        return true;
+    };
+
     connect(btns, &QDialogButtonBox::accepted, &dlg, [&]() {
-        if (nameEdit->text().trimmed().isEmpty()) {
-            QMessageBox::warning(&dlg, "Ошибка", "Введите ФИО врача");
+        const QString name = nameEdit->text().simplified();
+        const QString spec = specialtyCombo->currentText().trimmed();
+        const QString cab = cabinetCombo->currentText().trimmed();
+
+        if (!isValidFullName(name)) {
+            QMessageBox::warning(&dlg, "Ошибка", "Введите корректное ФИО (минимум фамилию и имя, без цифр)");
             nameEdit->setFocus();
             return;
         }
-        if (specialtyEdit->text().trimmed().isEmpty()) {
-            QMessageBox::warning(&dlg, "Ошибка", "Введите специальность врача");
-            specialtyEdit->setFocus();
+        if (spec.isEmpty() || cab.isEmpty()) {
+            QMessageBox::warning(&dlg, "Ошибка", "Справочники специальностей или кабинетов пусты. Попробуйте ещё раз.");
+            requestCatalogs();
             return;
         }
-        if (cabinetEdit->text().trimmed().isEmpty()) {
-            QMessageBox::warning(&dlg, "Ошибка", "Введите номер кабинета врача");
-            cabinetEdit->setFocus();
-            return;
-        }
+        btns->button(QDialogButtonBox::Ok)->setEnabled(false);
         dlg.accept();
     });
 
     connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
 
-    if(dlg.exec() == QDialog::Accepted) {
+    if (dlg.exec() == QDialog::Accepted) {
         QJsonObject req;
         req["type"] = "add_doctor";
-        req["fullName"] = nameEdit->text().trimmed();
-        req["specialty"] = specialtyEdit->text().trimmed();
-        req["cabinet"] = cabinetEdit->text().trimmed();
+        req["fullName"] = nameEdit->text().simplified();
+        req["specialty"] = specialtyCombo->currentText().trimmed();
+        req["cabinet"] = cabinetCombo->currentText().trimmed();
         m_net->sendRequest(req);
     }
-
 }
 
 
@@ -495,78 +578,175 @@ void MainWindow::onAddPatientClicked() {
     QDateEdit* birthEdit = new QDateEdit(&dlg);
     birthEdit->setDisplayFormat("dd.MM.yyyy");
     birthEdit->setCalendarPopup(true);
-    birthEdit->setMaximumDate(QDate::currentDate());
+    const QDate today = QDate::currentDate();
+    birthEdit->setMinimumDate(today.addYears(-120));
+    birthEdit->setMaximumDate(today);
 
     QLineEdit* policyEdit = new QLineEdit(&dlg);
     policyEdit->setPlaceholderText("16 цифр полиса ОМС");
     policyEdit->setMaxLength(16);
+    policyEdit->setValidator(
+        new QRegularExpressionValidator(QRegularExpression(R"(\d{0,16})"), &dlg));
 
     QLineEdit* phoneEdit = new QLineEdit(&dlg);
     phoneEdit->setPlaceholderText("+7 (999) 123 44 33");
+    phoneEdit->setInputMask("+7 (999) 999-99-99;_");
 
     form->addRow("ФИО:", nameEdit);
     form->addRow("Дата рождения:", birthEdit);
     form->addRow("Полис ОМС:", policyEdit);
     form->addRow("Телефон:", phoneEdit);
 
-    QDialogButtonBox* btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    QDialogButtonBox* btns = new QDialogButtonBox(
+        QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     btns->button(QDialogButtonBox::Ok)->setText("Сохранить");
     btns->button(QDialogButtonBox::Cancel)->setText("Отмена");
     form->addRow(btns);
 
+    auto digitsOnly = [](const QString& s) {
+        QString out;
+        for (QChar ch : s) {
+            if (ch.isDigit()) out.append(ch);
+        }
+        return out;
+    };
+
+    auto hasAllSameDigits = [](const QString& s) {
+        if (s.isEmpty()) return true;
+        for (int i = 1; i < s.size(); ++i) {
+            if (s[i] != s[0]) return false;
+        }
+        return true;
+    };
+
     connect(btns, &QDialogButtonBox::accepted, &dlg, [&]() {
-        if (nameEdit->text().trimmed().isEmpty()) {
-            QMessageBox::warning(&dlg, "Ошибка", "Введите ФИО пациента");
+        const QString name = nameEdit->text().simplified();
+        const QDate birth = birthEdit->date();
+        const QString policy = digitsOnly(policyEdit->text());
+        QString phoneDigits = digitsOnly(phoneEdit->text());
+        if (phoneDigits.size() == 11 && phoneDigits.startsWith('8')) {
+            phoneDigits[0] = '7';
+        }
+
+        const QStringList parts = name.split(' ', Qt::SkipEmptyParts);
+        if (name.isEmpty() || parts.size() < 2) {
+            QMessageBox::warning(&dlg, "Ошибка", "Введите корректное ФИО пациента (минимум фамилию и имя)");
             nameEdit->setFocus();
             return;
         }
-        if (policyEdit->text().trimmed().isEmpty()) {
-            QMessageBox::warning(&dlg, "Ошибка", "Введите номер полиса ОМС");
-            policyEdit->setFocus();
-            return;
-        }
-        if (birthEdit->text().trimmed().isEmpty()) {
-            QMessageBox::warning(&dlg, "Ошибка", "Введите дату рождения");
+        if (!birth.isValid() || birth > QDate::currentDate() ||
+            birth < QDate::currentDate().addYears(-120)) {
+            QMessageBox::warning(&dlg, "Ошибка", "Укажите корректную дату рождения");
             birthEdit->setFocus();
             return;
         }
-        if (phoneEdit->text().trimmed().isEmpty()) {
-            QMessageBox::warning(&dlg, "Ошибка", "Введите номер телефона");
+        if (policy.size() != 16 || hasAllSameDigits(policy)) {
+            QMessageBox::warning(&dlg, "Ошибка", "Полис ОМС должен содержать 16 цифр без повторов");
+            policyEdit->setFocus();
+            return;
+        }
+        if (phoneDigits.size() != 11 || !phoneDigits.startsWith('7') ||
+            hasAllSameDigits(phoneDigits.mid(1))) {
+            QMessageBox::warning(&dlg, "Ошибка", "Введите корректный 11-значный номер телефона");
             phoneEdit->setFocus();
             return;
         }
-
-
+        btns->button(QDialogButtonBox::Ok)->setEnabled(false);
         dlg.accept();
     });
 
     connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
 
-    if(dlg.exec() == QDialog::Accepted) {
+    if (dlg.exec() == QDialog::Accepted) {
+        if (!m_net) {
+            QMessageBox::warning(this, "Ошибка", "Нет подключения к серверу");
+            return;
+        }
+        QString phoneDigits = digitsOnly(phoneEdit->text());
+        if (phoneDigits.size() == 11 && phoneDigits.startsWith('8')) {
+            phoneDigits[0] = '7';
+        }
+
         QJsonObject req;
         req["type"] = "add_patient";
-        req["fullName"] = nameEdit->text().trimmed();
+        req["fullName"] = nameEdit->text().simplified();
         req["birth"] = birthEdit->date().toString(Qt::ISODate);
-        req["policy"] = policyEdit->text().trimmed();
-        req["phone"] = phoneEdit->text().trimmed();
+        req["policy"] = digitsOnly(policyEdit->text());
+        req["phone"] = phoneDigits;
         m_net->sendRequest(req);
     }
 }
 
-void MainWindow::onGenerateSlotsClicked() {
-    int docId = m_scheduleDoctorCombo->currentData().toInt();
-    if (docId <= 0) return;
+void MainWindow::onShowAllAppointmentsClicked() {
+    if (!m_net) {
+        return;
+    }
+
+    if (m_patientCombo) {
+        const QSignalBlocker blocker(m_patientCombo);
+        m_patientCombo->setCurrentIndex(-1);
+    }
 
     QJsonObject req;
-    req["type"] = "generate_slots";
-    req["doctorId"] = docId;
-    req["fromDate"] = m_fromDateEdit->date().toString(Qt::ISODate);
-    req["toDate"] = m_toDateEdit->date().toString(Qt::ISODate);
-    req["startTime"] = m_startTimeEdit->time().toString("HH:mm");
-    req["endTime"] = m_endTimeEdit->time().toString("HH:mm");
-    req["stepMinutes"] = m_stepSpin->value();
+    req["type"] = "get_all_appointments";
+    m_net->sendRequest(req);
+    updateStatus("Запрос всех записей клиники...");
+}
+
+void MainWindow::requestCatalogs() {
+    if (!m_net) return;
+
+    QJsonObject reqSpec;
+    reqSpec["type"] = "get_specialties";
+    m_net->sendRequest(reqSpec);
+
+    QJsonObject reqCab;
+    reqCab["type"] = "get_cabinets";
+    m_net->sendRequest(reqCab);
+}
+
+void MainWindow::onSpecialtiesReceived(const QJsonObject& resp) {
+    if (resp["status"].toString() != "ok") return;
+
+    m_specialties.clear();
+    const QJsonArray arr = resp["specialties"].toArray();
+    for (const auto& v : arr) {
+        const QString s = v.isObject()
+        ? v.toObject()["name"].toString().trimmed()
+        : v.toString().trimmed();
+        if (!s.isEmpty() && !m_specialties.contains(s)) {
+            m_specialties.append(s);
+        }
+    }
+    m_specialties.sort(Qt::CaseInsensitive);
+}
+
+void MainWindow::onCabinetsReceived(const QJsonObject& resp) {
+    if (resp["status"].toString() != "ok") return;
+
+    m_cabinets.clear();
+    const QJsonArray arr = resp["cabinets"].toArray();
+    for (const auto& v : arr) {
+        const QString c = v.isObject()
+        ? v.toObject()["code"].toString().trimmed()
+        : v.toString().trimmed();
+        if (!c.isEmpty() && !m_cabinets.contains(c)) {
+            m_cabinets.append(c);
+        }
+    }
+    m_cabinets.sort(Qt::CaseInsensitive);
+}
+
+void MainWindow::onCompleteClicked() {
+    int row = m_appointmentsTable->currentRow();
+    if (row < 0) return;
+    int id = m_appointmentsTable->item(row, 0)->text().toInt();
+    QJsonObject req;
+    req["type"] = "complete";
+    req["appointmentId"] = id;
     m_net->sendRequest(req);
 }
+
 
 
 

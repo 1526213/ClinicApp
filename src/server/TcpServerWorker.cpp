@@ -17,6 +17,27 @@ bool TcpServerWorker::start(quint16 port) {
     }
 
     emit logMessage(QString("TCP-сервер запущен на порту %1").arg(port));
+
+    ApiClient* apiClient = new ApiClient(this);
+
+    connect(apiClient, &ApiClient::holidaysReceived, this, [this](const QJsonArray& arr) {
+        const QSet<QDate> holidays = parseHolidays(arr);
+        if (m_repo && m_repo->syncHolidays(holidays)) {
+            const int added = m_repo->generateSlotsForWeek(7, 30);
+            emit logMessage(QString("Праздники из API синхронизированы (%1 шт.), догенерировано слотов: %2")
+                                .arg(holidays.size())
+                                .arg(added));
+        }
+    });
+
+    connect(apiClient, &ApiClient::errorOccurred, this, [this](const QString& err) {
+        emit logMessage("Ошибка загрузки праздников из API: " + err);
+    });
+
+    const QDate today = QDate::currentDate();
+    apiClient->fetchHolidays(today);
+    apiClient->fetchHolidays(today.addYears(1));
+
     return true;
 }
 
@@ -102,10 +123,200 @@ QSet<QDate> TcpServerWorker::parseHolidays(const QJsonArray& arr) const {
     return result;
 }
 
+namespace {
+bool hasMixedScripts(const QString& text) {
+    bool hasCyrillic = false;
+    bool hasLatin = false;
+    for (QChar ch : text) {
+        if (!ch.isLetter()) continue;
+        switch (ch.script()) {
+        case QChar::Script_Cyrillic:
+            hasCyrillic = true;
+            break;
+        case QChar::Script_Latin:
+            hasLatin = true;
+            break;
+        default:
+            return true;
+        }
+        if (hasCyrillic && hasLatin) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isSuspiciousName(const QString& normalized) {
+    const QString lower = normalized.toLower();
+    static const QStringList blockedPhrases = {
+        "доктор кто", "doctor who", "тест тест", "test test",
+        "admin admin", "user user", "аабв ггдеж"
+    };
+    for (const QString& p : blockedPhrases) {
+        if (lower.contains(p)) return true;
+    }
+    return false;
+}
+}
+
+namespace {
+
+bool isRepeatedCharsSpam(const QString& word) {
+    if (word.size() < 3) return false;
+    int run = 1;
+    for (int i = 1; i < word.size(); ++i) {
+        if (word[i].toLower() == word[i - 1].toLower()) {
+            if (++run >= 3) return true;
+        } else {
+            run = 1;
+        }
+    }
+    return false;
+}
+
+bool isValidFullName(const QString& raw) {
+    const QString s = raw.simplified().normalized(QString::NormalizationForm_C);
+    if (s.size() < 5 || s.size() > 120) {
+        return false;
+    }
+
+
+    if (hasMixedScripts(s) || isSuspiciousName(s)) {
+        return false;
+    }
+
+
+    for (QChar ch : s) {
+        if (ch.isSpace()) continue;
+        if (ch == '<' || ch == '>' || ch == '"' || ch == '\'' ||
+            ch == ';' || ch == '=' || ch == '(' || ch == ')' ||
+            ch == '{' || ch == '}' || ch == '[' || ch == ']' ||
+            ch == '\\' || ch == '/' || ch == '@' || ch == '#' ||
+            ch == '$' || ch == '%' || ch == '^' || ch == '&' ||
+            ch == '*' || ch == '_' || ch == '+' || ch == '~' ||
+            ch == '`' || ch == '|' || ch == '?' || ch == '!' ||
+            ch.category() == QChar::Other_Control) {
+            return false;
+        }
+    }
+
+    const QStringList parts = s.split(' ', Qt::SkipEmptyParts);
+    if (parts.size() < 2 || parts.size() > 5) {
+        return false;
+    }
+
+    for (int i = 1; i < parts.size(); ++i) {
+        if (parts[i - 1].compare(parts[i], Qt::CaseInsensitive) == 0) {
+            return false;
+        }
+    }
+
+    int fullWords = 0;
+    int validParts = 0;
+
+    for (const QString& part : parts) {
+        const QString lower = part.toLower();
+        if (lower == "тест" || lower == "test" || lower == "admin" || lower == "user") {
+            return false;
+        }
+
+        if ((lower == "ван" || lower == "де" || lower == "фон" || lower == "аль") &&
+            part != parts.first() && part != parts.last()) {
+            ++validParts;
+            continue;
+        }
+
+        if (part.size() == 2 && part.endsWith('.') && part.at(0).isLetter()) {
+            ++validParts;
+            continue;
+        }
+
+        const QStringList hyphenParts = part.split('-', Qt::KeepEmptyParts);
+        if (hyphenParts.isEmpty() || hyphenParts.size() > 2) {
+            return false;
+        }
+
+        for (const QString& hp : hyphenParts) {
+            if (hp.size() < 2 || isRepeatedCharsSpam(hp)) {
+                return false;
+            }
+            for (QChar ch : hp) {
+                if (!ch.isLetter()) {
+                    return false;
+                }
+            }
+        }
+        ++fullWords;
+        ++validParts;
+    }
+
+
+    return validParts >= 2 && fullWords >= 1;
+}
+
+bool isValidBirthDate(const QString& rawDate) {
+    const QString s = rawDate.trimmed();
+    QDate d = QDate::fromString(s, Qt::ISODate);
+    if (!d.isValid()) {
+        d = QDate::fromString(s, "dd.MM.yyyy");
+    }
+    if (!d.isValid()) return false;
+
+    const QDate today = QDate::currentDate();
+    return d <= today && d >= today.addYears(-120);
+}
+
+bool isValidOmsPolicy(const QString& raw) {
+    QString digits;
+    for (QChar ch : raw) {
+        if (ch.isDigit()) digits.append(ch);
+        else if (!ch.isSpace()) return false;
+    }
+    if (digits.size() != 16) return false;
+
+
+    bool allSame = true;
+    for (int i = 1; i < digits.size(); ++i) {
+        if (digits[i] != digits[0]) {
+            allSame = false;
+            break;
+        }
+    }
+    return !allSame;
+}
+
+QString normalizePhone(const QString& raw) {
+    QString digits;
+    for (QChar ch : raw) {
+        if (ch.isDigit()) digits.append(ch);
+    }
+    if (digits.size() == 11 && digits.startsWith('8')) {
+        digits[0] = '7';
+    }
+    return digits;
+}
+
+bool isValidPhone(const QString& raw) {
+    const QString digits = normalizePhone(raw);
+    if (digits.size() != 11 || !digits.startsWith('7')) return false;
+
+    const QString body = digits.mid(1);
+    bool allSame = true;
+    for (int i = 1; i < body.size(); ++i) {
+        if (body[i] != body[0]) {
+            allSame = false;
+            break;
+        }
+    }
+    return !allSame;
+}
+}
+
+
+
 void TcpServerWorker::handleRequest(QTcpSocket* client, const QJsonObject& req) {
     const QString type = req["type"].toString();
     QJsonObject resp;
-
 
     if (type == "get_doctors") {
         auto docs = m_repo->doctors();
@@ -133,7 +344,20 @@ void TcpServerWorker::handleRequest(QTcpSocket* client, const QJsonObject& req) 
     }
 
     else if (type == "get_free_slots") {
-        int doctorId = req["doctorId"].toInt();
+        const int doctorId = req["doctorId"].toInt();
+        if (doctorId <= 0) {
+            resp["status"] = "error";
+            resp["message"] = "Некорректный ID врача";
+            sendJson(client, resp);
+            return;
+        }
+        if (!m_repo) {
+            resp["status"] = "error";
+            resp["message"] = "Репозиторий БД недоступен";
+            sendJson(client, resp);
+            return;
+        }
+
         QJsonArray arr;
         for (const auto& s : m_repo->getFreeSlots(doctorId)) {
             arr.append(s.toJson());
@@ -145,35 +369,52 @@ void TcpServerWorker::handleRequest(QTcpSocket* client, const QJsonObject& req) 
     }
 
     else if (type == "book") {
-        int doctorId = req["doctorId"].toInt();
-        int patientId = req["patientId"].toInt();
-        TimeSlot slot = TimeSlot::fromJson(req["slot"].toObject());
+        const int doctorId = req["doctorId"].toInt();
+        const int patientId = req["patientId"].toInt();
+        const TimeSlot slot = TimeSlot::fromJson(req["slot"].toObject());
+
+        if (doctorId <= 0 || patientId <= 0 ||
+            !slot.start().isValid() || !slot.end().isValid() ||
+            slot.start() >= slot.end() || slot.start() < QDateTime::currentDateTime()) {
+            resp["status"] = "error";
+            resp["message"] = "Некорректные данные записи или слот уже в прошлом";
+            sendJson(client, resp);
+            return;
+        }
 
         if (m_repo->addAppointment(doctorId, patientId, slot)) {
+            resp["type"] = "book";
             resp["status"] = "ok";
             resp["message"] = "Запись создана";
         } else {
             resp["status"] = "error";
-            resp["message"] = "Слот занят или не найден";
+            resp["message"] = "Слот занят, недоступен или не найден";
         }
         sendJson(client, resp);
     }
 
     else if (type == "cancel") {
-        int id = req["appointmentId"].toInt();
+        const int id = req["appointmentId"].toInt();
+        if (id <= 0) {
+            resp["status"] = "error";
+            resp["message"] = "Некорректный ID записи";
+            sendJson(client, resp);
+            return;
+        }
 
         if (m_repo->cancelAppointment(id)) {
+            resp["type"] = "cancel";
             resp["status"] = "ok";
             resp["message"] = "Запись отменена";
         } else {
             resp["status"] = "error";
-            resp["message"] = "Запись не найдена";
+            resp["message"] = "Запись не найдена или уже отменена";
         }
         sendJson(client, resp);
     }
 
     else if (type == "get_appointments") {
-        int patientId = req["patientId"].toInt();
+        const int patientId = req["patientId"].toInt();
         QJsonArray arr;
         for (const auto& a : m_repo->appointments()) {
             if (a.patientId() == patientId) {
@@ -197,94 +438,130 @@ void TcpServerWorker::handleRequest(QTcpSocket* client, const QJsonObject& req) 
         sendJson(client, resp);
     }
 
-    else if (type == "generate_slots") {
-        auto* task = new SlotGenTask();
-        task->client = client;
-        task->doctorId = req["doctorId"].toInt();
-        task->fromDate = QDate::fromString(req["fromDate"].toString(), Qt::ISODate);
-        task->toDate = QDate::fromString(req["toDate"].toString(), Qt::ISODate);
-        task->startTime = QTime::fromString(req["startTime"].toString(), "HH:mm");
-        task->endTime = QTime::fromString(req["endTime"].toString(), "HH:mm");
-        task->step = req["stepMinutes"].toInt(30);
-        task->neededYears = (task->fromDate.isValid() && task->toDate.isValid() && task->fromDate.year() != task->toDate.year()) ? 2 : 1;
+    else if (type == "add_doctor") {
+        const QString fullName = req["fullName"].toString().simplified();
+        const QString specialty = req["specialty"].toString().trimmed();
+        const QString cabinet = req["cabinet"].toString().trimmed();
 
-        auto* api = new ApiClient(this);
-
-        auto checkAndFinish = [this, api, task]() {
-            if (task->responsesCount < task->neededYears) {
-                return;
-            }
-
-            int count = m_repo->generateSlots(task->doctorId, task->fromDate, task->toDate,
-                                              task->startTime, task->endTime, task->step, task->holidays);
-
-            emit logMessage(QString("Результат generateSlots: создано %1 слотов (с %2 по %3)")
-                                .arg(count)
-                                .arg(task->fromDate.toString("dd.MM.yyyy"))
-                                .arg(task->toDate.toString("dd.MM.yyyy")));
-
-            QJsonObject asyncResp;
-            if (count > 0) {
-                asyncResp["type"] = "generateSlots";
-                asyncResp["status"] = "ok";
-                asyncResp["message"] = QString("Открыто новых слотов (без выходных и праздников): %1").arg(count);
-            } else {
-                asyncResp["status"] = "error";
-                asyncResp["message"] = "Слоты не созданы (выбранные дни — выходные/праздники или слоты уже открыты)";
-            }
-
-            sendJson(task->client, asyncResp);
-
-            delete task;
-            api->deleteLater();
-        };
-
-        connect(api, &ApiClient::holidaysReceived, this, [this, task, checkAndFinish](const QJsonArray& arr) {
-            task->holidays.unite(parseHolidays(arr));
-            task->responsesCount++;
-            checkAndFinish();
-        });
-
-        connect(api, &ApiClient::errorOccurred, this, [this, task, checkAndFinish](const QString& err) {
-            emit logMessage("Ошибка загрузки части праздников: " + err);
-            task->responsesCount++;
-            checkAndFinish();
-        });
-
-        api->fetchHolidays(task->fromDate.isValid() ? task->fromDate : QDate::currentDate());
-        if (task->neededYears == 2) {
-            api->fetchHolidays(task->toDate);
-        }
-    }
-
-
-
-    else if(type == "add_doctor") {
-        QString fullName = req["fullName"].toString().trimmed();
-        QString specialty = req["specialty"].toString().trimmed();
-        QString cabinet = req["cabinet"].toString().trimmed();
-        if(fullName.isEmpty() || specialty.isEmpty() || cabinet.isEmpty()) {
+        if (fullName.isEmpty() || specialty.isEmpty() || cabinet.isEmpty()) {
             resp["status"] = "error";
             resp["message"] = "Заполните ФИО, специальность и номер кабинета";
+            sendJson(client, resp);
+            return;
+        }
+
+        if (!isValidFullName(fullName)) {
+            resp["status"] = "error";
+            resp["message"] = "Введите корректное ФИО врача (без мусора, повторов и цифр)";
+            sendJson(client, resp);
+            return;
+        }
+
+        if (!m_repo || !m_repo->hasSpecialty(specialty)) {
+            resp["status"] = "error";
+            resp["message"] = "Выбранная специальность отсутствует в справочнике БД";
+            sendJson(client, resp);
+            return;
+        }
+
+        if (!m_repo || !m_repo->hasCabinet(cabinet)) {
+            resp["status"] = "error";
+            resp["message"] = "Выбранный кабинет отсутствует в справочнике БД";
+            sendJson(client, resp);
+            return;
+        }
+
+        if (m_repo->doctorExists(fullName, specialty, cabinet)) {
+            resp["status"] = "error";
+            resp["message"] = "Такой врач уже зарегистрирован в этом кабинете и по этой специальности";
+            sendJson(client, resp);
+            return;
+        }
+
+        const Doctor d = m_repo->addDoctor(fullName, specialty, cabinet);
+        if (d.id() <= 0) {
+            resp["status"] = "error";
+            resp["message"] = "Не удалось зарегистрировать врача в БД";
         } else {
-            Doctor d = m_repo->addDoctor(fullName, specialty, cabinet);
             resp["type"] = "doctor_added";
             resp["status"] = "ok";
             resp["doctor"] = d.toJson();
             resp["message"] = "Доктор зарегистрирован";
         }
+        sendJson(client, resp);
     }
 
     else if (type == "add_patient") {
-        QString fullName = req["fullName"].toString().trimmed();
-        QDate birth = QDate::fromString(req["birth"].toString(), Qt::ISODate);
-        QString policy = req["policy"].toString().trimmed();
-        QString phone = req["phone"].toString().trimmed();
-        if (fullName.isEmpty() || !birth.isValid() || policy.isEmpty()) {
+        const QString fullName = req["fullName"].toString().simplified();
+        const QString birthRaw = req["birth"].toString().trimmed();
+        const QString policyRaw = req["policy"].toString().trimmed();
+        const QString phoneRaw = req["phone"].toString().trimmed();
+
+        if (fullName.isEmpty() || birthRaw.isEmpty() || policyRaw.isEmpty() || phoneRaw.isEmpty()) {
             resp["status"] = "error";
-            resp["message"] = "Заполните ФИО, дату рождения и номер полиса";
+            resp["message"] = "Проверьте ФИО, дату рождения, телефон и 16 цифр полиса ОМС";
+            sendJson(client, resp);
+            return;
+        }
+
+        if (!isValidFullName(fullName)) {
+            resp["status"] = "error";
+            resp["message"] = "Введите корректное ФИО пациента (без мусора, повторов и цифр)";
+            sendJson(client, resp);
+            return;
+        }
+
+        if (!isValidBirthDate(birthRaw)) {
+            resp["status"] = "error";
+            resp["message"] = "Некорректная дата рождения";
+            sendJson(client, resp);
+            return;
+        }
+
+        if (!isValidOmsPolicy(policyRaw)) {
+            resp["status"] = "error";
+            resp["message"] = "Полис ОМС должен содержать 16 цифр без повторов и посторонних символов";
+            sendJson(client, resp);
+            return;
+        }
+
+        if (!isValidPhone(phoneRaw)) {
+            resp["status"] = "error";
+            resp["message"] = "Введите корректный номер телефона (11 цифр, без повторяющихся серий)";
+            sendJson(client, resp);
+            return;
+        }
+
+        if (!m_repo) {
+            resp["status"] = "error";
+            resp["message"] = "Репозиторий БД недоступен";
+            sendJson(client, resp);
+            return;
+        }
+
+        QDate birth = QDate::fromString(birthRaw, Qt::ISODate);
+        if (!birth.isValid()) {
+            birth = QDate::fromString(birthRaw, "dd.MM.yyyy");
+        }
+
+        QString policy;
+        for (QChar ch : policyRaw) {
+            if (ch.isDigit()) policy.append(ch);
+        }
+        const QString phone = normalizePhone(phoneRaw);
+
+        if (m_repo->patientExists(policy, fullName, birth)) {
+            resp["status"] = "error";
+            resp["message"] = "Пациент с таким полисом ОМС или ФИО и датой рождения уже зарегистрирован";
+            sendJson(client, resp);
+            return;
+        }
+
+        const Patient p = m_repo->addPatient(fullName, birth, policy, phone);
+        if (p.id() <= 0) {
+            resp["status"] = "error";
+            resp["message"] = "Такой пациент уже зарегистрирован в БД (совпадает полис ОМС или ФИО с датой рождения)";
         } else {
-            Patient p = m_repo->addPatient(fullName, birth, policy, phone);
             resp["type"] = "patient_added";
             resp["status"] = "ok";
             resp["patient"] = p.toJson();
@@ -292,6 +569,48 @@ void TcpServerWorker::handleRequest(QTcpSocket* client, const QJsonObject& req) 
         }
         sendJson(client, resp);
     }
+
+    else if (type == "get_specialties") {
+        QJsonArray arr;
+        for (const auto& s : m_repo->specialties()) {
+            arr.append(s);
+        }
+        resp["type"] = "specialties";
+        resp["status"] = "ok";
+        resp["specialties"] = arr;
+        sendJson(client, resp);
+    }
+    else if (type == "get_cabinets") {
+        QJsonArray arr;
+        for (const auto& c : m_repo->cabinets()) {
+            arr.append(c);
+        }
+        resp["type"] = "cabinets";
+        resp["status"] = "ok";
+        resp["cabinets"] = arr;
+        sendJson(client, resp);
+    }
+
+    else if (type == "complete") {
+        const int id = req["appointmentId"].toInt();
+        if (id <= 0) {
+            resp["status"] = "error";
+            resp["message"] = "Некорректный ID записи";
+            sendJson(client, resp);
+            return;
+        }
+
+        if (m_repo->completeAppointment(id)) {
+            resp["type"] = "complete";
+            resp["status"] = "ok";
+            resp["message"] = "Приём завершён";
+        } else {
+            resp["status"] = "error";
+            resp["message"] = "Запись не найдена, уже завершена или отменена";
+        }
+        sendJson(client, resp);
+    }
+
     else {
         resp["status"] = "error";
         resp["message"] = "Неизвестная команда: " + type;

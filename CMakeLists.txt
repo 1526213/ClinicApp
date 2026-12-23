@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 
+
+
 find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Test Sql)
 
 add_library(clinic_core STATIC
@@ -23,8 +25,7 @@ add_library(clinic_core STATIC
 target_include_directories(clinic_core PUBLIC src)
 target_link_libraries(clinic_core PUBLIC Qt6::Core Qt6::Sql)
 
-
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+if(ENABLE_COVERAGE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU")
     target_compile_options(clinic_core PRIVATE --coverage -O0)
     target_link_options(clinic_core PRIVATE --coverage)
 endif()
@@ -36,7 +37,7 @@ add_executable(clinic_server
     src/server/ApiClient.h
     src/server/ApiClient.cpp
 )
-target_link_libraries(clinic_server PRIVATE clinic_core Qt6::Core Qt6::Network Qt6::Sql)
+target_link_libraries(clinic_server PRIVATE clinic_core Qt6::Network)
 
 add_executable(clinic_client
     src/client/main_client.cpp
@@ -47,7 +48,6 @@ add_executable(clinic_client
 )
 target_link_libraries(clinic_client PRIVATE clinic_core Qt6::Widgets Qt6::Network)
 
-
 enable_testing()
 add_executable(clinic_tests
     tests/test_timeslot.cpp
@@ -55,12 +55,4 @@ add_executable(clinic_tests
     tests/test_datarepository.cpp
 )
 target_link_libraries(clinic_tests PRIVATE clinic_core Qt6::Test)
-
-
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
-    target_compile_options(clinic_core PRIVATE --coverage -O0)
-
-    target_link_options(clinic_core PUBLIC --coverage)
-endif()
-
 add_test(NAME clinic_tests COMMAND clinic_tests)

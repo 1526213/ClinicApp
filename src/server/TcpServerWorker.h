@@ -37,17 +37,3 @@ private:
     void sendJson(QPointer<QTcpSocket> client, const QJsonObject& resp);
     QSet<QDate> parseHolidays(const QJsonArray& arr) const;
 };
-
-struct SlotGenTask {
-    QPointer<QTcpSocket> client;
-    int doctorId = 0;
-    QDate fromDate;
-    QDate toDate;
-    QTime startTime;
-    QTime endTime;
-    int step = 30;
-
-    QSet<QDate> holidays;
-    int neededYears = 1;
-    int responsesCount = 0;
-};

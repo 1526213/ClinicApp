@@ -16,7 +16,7 @@ private:
     QSqlDatabase m_db;
     QString m_connectionName;
 
-    void createTables();
+
 
 public:
     DataRepository();
@@ -41,9 +41,20 @@ public:
     std::optional<Doctor> findDoctor(int id) const;
     std::optional<Appointment> findAppointment(int id) const;
 
+    QStringList specialties() const;
+    QStringList cabinets() const;
+    bool hasSpecialty(const QString& specialty) const;
+    bool hasCabinet(const QString& cabinet) const;
+
     QVector<TimeSlot> getFreeSlots(int doctorId) const;
-    int generateSlots(int doctorId, const QDate& fromDate, const QDate& toDate, const QTime& startTime, const QTime& endTime, int stepMinutes, const QSet<QDate>& holidays = {});
 
+    int generateSlotsForWeek(int daysAhead = 7, int stepMinutes = 30);
 
+    bool doctorExists(const QString& fullName, const QString& specialty, const QString& cabinet) const;
+    bool patientExists(const QString& policy, const QString& fullName, const QDate& birth) const;
+
+    bool completeAppointment(int appointmentId);
+
+    bool syncHolidays(const QSet<QDate>& holidays);
 
 };
