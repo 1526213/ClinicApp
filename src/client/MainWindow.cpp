@@ -68,9 +68,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     QGroupBox* appGroup = new QGroupBox("Записи на приём", central);
     QVBoxLayout* appLay = new QVBoxLayout(appGroup);
-    m_appointmentsTable = new QTableWidget(0, 5, appGroup);
+    m_appointmentsTable = new QTableWidget(0, 6, appGroup);
     m_appointmentsTable->setHorizontalHeaderLabels(
-        {"Id", "Врач", "Пациент", "Дата/время", "Статус"});
+        {"Id", "Кабинет", "Врач", "Пациент", "Дата/время", "Статус"});
 
     QHeaderView* header = m_appointmentsTable->horizontalHeader();
     header->setStretchLastSection(false);
@@ -80,11 +80,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     m_appointmentsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     m_appointmentsTable->verticalHeader()->setVisible(false);
 
-    header->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(1, QHeaderView::Stretch);
-    header->setSectionResizeMode(2, QHeaderView::Stretch);
-    header->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(0, QHeaderView::ResizeToContents); // Id
+    header->setSectionResizeMode(1, QHeaderView::ResizeToContents); // Кабинет
+    header->setSectionResizeMode(2, QHeaderView::Stretch);          // Врач
+    header->setSectionResizeMode(3, QHeaderView::Stretch);          // Пациент
+    header->setSectionResizeMode(4, QHeaderView::ResizeToContents); // Дата/время
+    header->setSectionResizeMode(5, QHeaderView::ResizeToContents); // Статус
+
 
     QHBoxLayout* appBtnLay = new QHBoxLayout;
     m_completeBtn = new QPushButton("Завершить приём", appGroup);
@@ -118,7 +120,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     setWindowTitle("Клиника - запись к врачу");
     resize(1050, 650);
 
-    connect(m_refreshBtn, &QPushButton::clicked, this, &MainWindow::onRefreshDoctors);
+    connect(m_refreshBtn, &QPushButton::clicked, this, [this]() {
+        onRefreshDoctors();
+        onRefreshPatients();
+    });
     connect(m_doctorCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onDoctorChanged);
     connect(m_patientCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onRefreshAppointments);
     connect(m_bookBtn, &QPushButton::clicked, this, &MainWindow::onBookClicked);
@@ -375,14 +380,17 @@ void MainWindow::onAppointmentsReceived(const QJsonObject& resp) {
 
         const int docId = a["doctorId"].toInt();
         QString docName = QString("Врач #%1").arg(docId);
+        QString docCabinet = "—";
         for (const auto& dv : m_doctors) {
             const QJsonObject dObj = dv.toObject();
             if (dObj["id"].toInt() == docId) {
                 docName = dObj["fullName"].toString();
+                docCabinet = dObj["cabinet"].toString();
                 break;
             }
         }
-        m_appointmentsTable->setItem(i, 1, new QTableWidgetItem(docName));
+        m_appointmentsTable->setItem(i, 1, new QTableWidgetItem(docCabinet));
+        m_appointmentsTable->setItem(i, 2, new QTableWidgetItem(docName));
 
         const int patId = a["patientId"].toInt();
         QString patName = QString("Пациент #%1").arg(patId);
@@ -393,14 +401,14 @@ void MainWindow::onAppointmentsReceived(const QJsonObject& resp) {
                 break;
             }
         }
-        m_appointmentsTable->setItem(i, 2, new QTableWidgetItem(patName));
+        m_appointmentsTable->setItem(i, 3, new QTableWidgetItem(patName));
 
         const QString startStr = a.contains("slot")
                                      ? a["slot"].toObject()["start"].toString()
                                      : a["start"].toString();
 
         const QDateTime dt = QDateTime::fromString(startStr, Qt::ISODate).toLocalTime();
-        m_appointmentsTable->setItem(i, 3, new QTableWidgetItem(dt.isValid() ? dt.toString("dd.MM.yyyy HH:mm") : startStr));
+        m_appointmentsTable->setItem(i, 4, new QTableWidgetItem(dt.isValid() ? dt.toString("dd.MM.yyyy HH:mm") : startStr));
 
         // 0 = Активна, 1 = Выполнена, 2 = Отменена
         int statusCode = 0;
@@ -433,7 +441,7 @@ void MainWindow::onAppointmentsReceived(const QJsonObject& resp) {
                 }
             }
         }
-        m_appointmentsTable->setItem(i, 4, new QTableWidgetItem(statusText));
+        m_appointmentsTable->setItem(i, 5, new QTableWidgetItem(statusText));
 
         const QBrush* rowBg = &activeBg;
         const QBrush* rowFg = &activeFg;
@@ -495,6 +503,9 @@ void MainWindow::onAddDoctorClicked() {
 
     QLineEdit* nameEdit = new QLineEdit(&dlg);
     nameEdit->setPlaceholderText("Иванов Иван Иванович");
+    nameEdit->setValidator(new QRegularExpressionValidator(
+        QRegularExpression(R"(^[А-Яа-яЁёA-Za-z]([А-Яа-яЁёA-Za-z\s\-]*)$)"), &dlg));
+
 
     QComboBox* specialtyCombo = new QComboBox(&dlg);
     specialtyCombo->setEditable(false);
@@ -574,6 +585,8 @@ void MainWindow::onAddPatientClicked() {
 
     QLineEdit* nameEdit = new QLineEdit(&dlg);
     nameEdit->setPlaceholderText("Иванов Иван Иванович");
+    nameEdit->setValidator(new QRegularExpressionValidator(
+        QRegularExpression(R"(^[А-Яа-яЁёA-Za-z]([А-Яа-яЁёA-Za-z\s\-]*)$)"), &dlg));
 
     QDateEdit* birthEdit = new QDateEdit(&dlg);
     birthEdit->setDisplayFormat("dd.MM.yyyy");

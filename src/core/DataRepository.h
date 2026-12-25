@@ -57,4 +57,12 @@ public:
 
     bool syncHolidays(const QSet<QDate>& holidays);
 
+    int generateSlots(int doctorId,
+                      const QDate& fromDate,
+                      const QDate& toDate,
+                      const QTime& startTime,
+                      const QTime& endTime,
+                      int stepMinutes,
+                      const QSet<QDate>& holidays = {});
+
 };

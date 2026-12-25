@@ -2,6 +2,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QHostAddress>
+#include <QTimer>
 
 TcpServerWorker::TcpServerWorker(DataRepository* repo, QObject* parent)
     : QObject(parent), m_repo(repo)
@@ -37,6 +38,15 @@ bool TcpServerWorker::start(quint16 port) {
     const QDate today = QDate::currentDate();
     apiClient->fetchHolidays(today);
     apiClient->fetchHolidays(today.addYears(1));
+
+    QTimer* slotTimer = new QTimer(this);
+    connect(slotTimer, &QTimer::timeout, this, [this]() {
+        if (m_repo) {
+            const int added = m_repo->generateSlotsForWeek(7, 30);
+            emit logMessage(QString("Плановое обновление расписания: добавлено слотов = %1").arg(added));
+        }
+    });
+    slotTimer->start(30 * 60 * 1000);
 
     return true;
 }
@@ -483,6 +493,7 @@ void TcpServerWorker::handleRequest(QTcpSocket* client, const QJsonObject& req) 
             resp["status"] = "error";
             resp["message"] = "Не удалось зарегистрировать врача в БД";
         } else {
+            m_repo->generateSlotsForWeek(7, 30);
             resp["type"] = "doctor_added";
             resp["status"] = "ok";
             resp["doctor"] = d.toJson();

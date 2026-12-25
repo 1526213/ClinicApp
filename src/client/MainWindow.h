@@ -26,7 +26,6 @@ private slots:
     void onSlotsReceived(const QJsonObject& resp);
     void onAppointmentsReceived(const QJsonObject& resp);
     void onResponse(const QJsonObject& resp);
-
     void onRefreshDoctors();
     void onRefreshPatients();
     void onRefreshAppointments();

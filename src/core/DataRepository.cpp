@@ -723,6 +723,55 @@ bool DataRepository::syncHolidays(const QSet<QDate>& holidays) {
     return m_db.commit();
 }
 
+int DataRepository::generateSlots(int doctorId,
+                                  const QDate& fromDate,
+                                  const QDate& toDate,
+                                  const QTime& startTime,
+                                  const QTime& endTime,
+                                  int stepMinutes,
+                                  const QSet<QDate>& holidays) {
+    if (doctorId <= 0 || !fromDate.isValid() || !toDate.isValid() || fromDate > toDate ||
+        !startTime.isValid() || !endTime.isValid() || startTime >= endTime || stepMinutes <= 0) {
+        return 0;
+    }
+
+    int created = 0;
+
+    for (QDate d = fromDate; d <= toDate; d = d.addDays(1)) {
+        const int dayOfWeek = d.dayOfWeek();
+        if (dayOfWeek == 6 || dayOfWeek == 7 || holidays.contains(d)) {
+            continue;
+        }
+
+        QDateTime curStart(d, startTime);
+        const QDateTime dayEnd(d, endTime);
+
+        while (curStart.addSecs(stepMinutes * 60) <= dayEnd) {
+            const QDateTime curEnd = curStart.addSecs(stepMinutes * 60);
+
+            if (m_db.isOpen()) {
+                QSqlQuery sq(m_db);
+                sq.prepare(
+                    "INSERT INTO public.time_slots (doctor_id, start_dt, end_dt, is_booked) "
+                    "VALUES (:docId, :start, :end, FALSE) "
+                    "ON CONFLICT (doctor_id, start_dt, end_dt) DO NOTHING"
+                    );
+                sq.bindValue(":docId", doctorId);
+                sq.bindValue(":start", curStart.toUTC());
+                sq.bindValue(":end", curEnd.toUTC());
+                if (sq.exec() && sq.numRowsAffected() > 0) {
+                    ++created;
+                }
+            } else {
+                ++created;
+            }
+
+            curStart = curEnd;
+        }
+    }
+
+    return created;
+}
 
 
 
